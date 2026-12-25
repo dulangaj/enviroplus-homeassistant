@@ -28,7 +28,7 @@ class HassDiscovery:
         
         self.device = DiscoveryDeviceConfig(
             name="AirQuality",
-            model="Enviro+ on Raspbery Pi Zero W 2",
+            model="Enviro+ on Raspberry Pi 3 Model B",
             manufacturer="Pimoroni & Raspberry Pi Foundation",
             sw_version=platform.platform(),
             connections=[['mac',self.mac]],
