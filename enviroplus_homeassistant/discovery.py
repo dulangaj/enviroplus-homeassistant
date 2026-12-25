@@ -5,7 +5,8 @@
 import re, uuid,platform
 
 from .publish import MqttPublisher
-from .models import DiscoveryDeviceConfig, DiscoverySensorConfig, DiscoveryButtonConfig, DiscoverySwitchConfig
+from .models import DiscoveryDeviceConfig, DiscoverySensorConfig, DiscoveryEnumSensorConfig, DiscoveryButtonConfig, DiscoverySwitchConfig
+from .gas import LEVELS
 from .helpers import slugify
 
 class HassDiscovery:
@@ -17,7 +18,6 @@ class HassDiscovery:
         retain: bool = True,
         use_noise: bool = False,
         expire_after: int = None,
-        gas_baselines: dict[str, float] = None,
     ):
         self.mac = ':'.join(re.findall('..', '%012x' % uuid.getnode()))
         self.serialnum = self.getserial()
@@ -25,11 +25,10 @@ class HassDiscovery:
         self.prefix = prefix
         self.retain = retain
         self._expire_after = expire_after
-        self._gas_baselines = gas_baselines or {}
         
         self.device = DiscoveryDeviceConfig(
             name="AirQuality",
-            model="Enviro+ on Raspbery Pi Zero W 2",
+            model="Enviro+ on Raspberry Pi 3 Model B",
             manufacturer="Pimoroni & Raspberry Pi Foundation",
             sw_version=platform.platform(),
             connections=[['mac',self.mac]],
@@ -137,35 +136,23 @@ class HassDiscovery:
             )
         }
 
-        if "gas_oxidising" in self._gas_baselines:
-            self.sensors["gas_no2_index"] = DiscoverySensorConfig(
-                client_id=self.client_id,
-                prefix=self.prefix,
-                name="NO2 / Oxidising Relative Index",
-                value_template="{{ value_json.value | round(3) }}",
-                device=self.device,
-                **sensor_overrides
-            )
-
-        if "gas_reducing" in self._gas_baselines:
-            self.sensors["gas_co_index"] = DiscoverySensorConfig(
-                client_id=self.client_id,
-                prefix=self.prefix,
-                name="CO / Reducing Relative Index",
-                value_template="{{ value_json.value | round(3) }}",
-                device=self.device,
-                **sensor_overrides
-            )
-
-        if "gas_nh3" in self._gas_baselines:
-            self.sensors["gas_nh3_index"] = DiscoverySensorConfig(
-                client_id=self.client_id,
-                prefix=self.prefix,
-                name="NH3 Relative Index",
-                value_template="{{ value_json.value | round(3) }}",
-                device=self.device,
-                **sensor_overrides
-            )
+        self.sensors["fumes"] = DiscoverySensorConfig(
+            client_id=self.client_id,
+            prefix=self.prefix,
+            name="Fumes",
+            unit_of_measurement="%",
+            value_template="{{ value_json.value | round(0) | int }}",
+            device=self.device,
+            **sensor_overrides
+        )
+        self.sensors["fumes_level"] = DiscoveryEnumSensorConfig(
+            client_id=self.client_id,
+            prefix=self.prefix,
+            name="Fumes Level",
+            options=LEVELS,
+            device=self.device,
+            **sensor_overrides
+        )
 
         if use_noise:
             # The Enviro+ carries a MEMS microphone (ADAU7002 I2S interface).

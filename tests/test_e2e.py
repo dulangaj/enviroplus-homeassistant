@@ -12,7 +12,6 @@ import json
 import time
 
 from enviroplus_homeassistant.discovery import HassDiscovery
-from enviroplus_homeassistant.gas import build_gas_baselines
 from enviroplus_homeassistant.publish import EnhancedJSONEncoder
 
 from tests.e2e_support import E2ETestCase
@@ -46,7 +45,7 @@ class DiscoveryTests(E2ETestCase):
             entity.get_config_topic(expected.client_id, expected.prefix): _expected_payload(entity)
             for entity in _all_entities(expected)
         }
-        self.assertEqual(len(expected_by_topic), 12, "expected 10 sensors + button + switch")
+        self.assertEqual(len(expected_by_topic), 14, "expected 12 sensors + button + switch")
 
         # Liveness first (these arrive with retain=0 -- see retained_snapshot),
         # then assert retention separately against the broker's retained store.
@@ -274,44 +273,25 @@ class AggregationTests(E2ETestCase):
         self.assertAlmostEqual(value_of("humidity"), 27.5, places=2, msg="IQR-mean sensor: (3*20+50)/4")
 
 
-class GasIndexTests(E2ETestCase):
-    """Area 6: gas baseline args enable index sensors that compute correctly."""
+class FumesTests(E2ETestCase):
+    """Area 6: the fumes sensors are announced, but stay silent while warming up."""
 
-    def test_gas_indices_appear_and_compute(self):
+    def test_fumes_are_announced_and_silent_during_warm_up(self):
         collector = self.start_collector()
-        baselines = build_gas_baselines(oxidising=10.0, reducing=20.0, nh3=40.0)
-        expected = HassDiscovery(prefix="e2e-gasidx", gas_baselines=baselines)
+        expected = HassDiscovery(prefix="e2e-fumes")
+        self.start_daemon(args=TINY_ARGS, prefix="e2e-fumes")
 
-        profile = {
-            "gas": {
-                "oxidising": {"mode": "constant", "value": 12000.0},  # 12 kOhm / 10 baseline = 1.2
-                "reducing": {"mode": "constant", "value": 10000.0},  # 20 baseline / 10 kOhm = 2.0
-                "nh3": {"mode": "constant", "value": 20000.0},  # 40 baseline / 20 kOhm = 2.0
-            }
-        }
-        self.start_daemon(
-            args=TINY_ARGS + [
-                "--gas-oxidising-baseline", "10", "--gas-reducing-baseline", "20", "--gas-nh3-baseline", "40",
-            ],
-            profile=profile,
-            prefix="e2e-gasidx",
-        )
+        level = expected.sensors["fumes_level"]
+        config_topic = level.get_config_topic(expected.client_id, expected.prefix)
+        config = json.loads(collector.wait_for(lambda m: m.topic == config_topic, timeout=25).payload)
+        self.assertEqual(config["device_class"], "enum")
+        self.assertEqual(config["options"], ["Normal", "Raised", "High"])
+        self.assertNotIn("state_class", config)  # Home Assistant rejects an enum that has one
 
-        self.assertIn("gas_no2_index", expected.sensors)
-        self.assertIn("gas_co_index", expected.sensors)
-        self.assertIn("gas_nh3_index", expected.sensors)
-
-        config_topic = expected.sensors["gas_no2_index"].get_config_topic(expected.client_id, expected.prefix)
-        collector.wait_for(lambda m: m.topic == config_topic, timeout=25)
-
-        def value_of(sensor_name):
-            topic = expected.sensors[sensor_name].state_topic
-            msg = collector.wait_for(lambda m, t=topic: m.topic == t, timeout=15)
-            return json.loads(msg.payload)["value"]
-
-        self.assertAlmostEqual(value_of("gas_no2_index"), 1.2, places=3)
-        self.assertAlmostEqual(value_of("gas_co_index"), 2.0, places=3)
-        self.assertAlmostEqual(value_of("gas_nh3_index"), 2.0, places=3)
+        humidity_topic = expected.sensors["humidity"].state_topic
+        collector.wait_until(lambda messages: sum(m.topic == humidity_topic for m in messages) >= 2, timeout=15)
+        fumes_topics = {level.state_topic, expected.sensors["fumes"].state_topic}
+        self.assertFalse(fumes_topics & {m.topic for m in collector.messages()})
 
 
 class DeleteSensorsTests(E2ETestCase):

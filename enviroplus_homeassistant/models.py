@@ -72,6 +72,15 @@ class DiscoverySensorConfig(DiscoveryEntityConfig):
         self.state_topic = self.get_base_topic(client_id,prefix) + "/state"
 
 @dataclass
+class DiscoveryEnumSensorConfig(DiscoverySensorConfig):
+    """Class for the discovery config of a sensor with a fixed set of text states."""
+
+    device_class:str = "enum"
+    value_template:str = "{{ value_json.value }}"
+    state_class:str = None
+    options:List[str] = None
+
+@dataclass
 class DiscoveryButtonConfig(DiscoveryEntityConfig):
     """Class for the discovery config of a button."""
 
