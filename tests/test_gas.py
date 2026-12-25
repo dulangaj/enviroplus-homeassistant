@@ -1,40 +1,74 @@
+import math
 import unittest
 
-from enviroplus_homeassistant.gas import apply_gas_indices, build_gas_baselines
+from enviroplus_homeassistant.gas import FumesTracker, absolute_humidity
+
+STEP = 300
 
 
-class GasBaselineTests(unittest.TestCase):
-    def test_build_gas_baselines_rejects_non_positive_values(self):
-        with self.assertRaisesRegex(ValueError, "greater than zero"):
-            build_gas_baselines(oxidising=0)
+def readings(gas=1.0, temperature=24.0, humidity=60.0):
+    """Channels that follow humidity like the real board; gas > 1 lowers resistance."""
+    water = absolute_humidity(temperature, humidity)
+    return {
+        "temperature": temperature,
+        "humidity": humidity,
+        "gas_reducing": 200 * water ** -0.166 / gas,
+        "gas_nh3": 500 * water ** -0.421 / gas,
+    }
 
-    def test_apply_gas_indices_uses_expected_direction_per_channel(self):
-        baselines = build_gas_baselines(oxidising=10.0, reducing=20.0, nh3=40.0)
-        readings = {
-            "gas_oxidising": 12.0,
-            "gas_reducing": 10.0,
-            "gas_nh3": 20.0,
-        }
 
-        enriched = apply_gas_indices(readings, baselines)
+class FumesTrackerTests(unittest.TestCase):
+    def setUp(self):
+        self.tracker = FumesTracker()
+        self.now = 1000.0
 
-        self.assertEqual(enriched["gas_no2_index"], 1.2)
-        self.assertEqual(enriched["gas_co_index"], 2.0)
-        self.assertEqual(enriched["gas_nh3_index"], 2.0)
+    def feed(self, count, **kwargs):
+        for _ in range(count):
+            result = self.tracker.update(readings(**kwargs), self.now)
+            self.now += STEP
+        return result
 
-    def test_apply_gas_indices_leaves_unconfigured_channels_unpublished(self):
-        baselines = build_gas_baselines(oxidising=10.0)
-        readings = {
-            "gas_oxidising": 10.0,
-            "gas_reducing": 5.0,
-            "gas_nh3": 5.0,
-        }
+    def test_absolute_humidity_matches_reference(self):
+        self.assertAlmostEqual(absolute_humidity(20, 100), 17.3, delta=0.1)
 
-        enriched = apply_gas_indices(readings, baselines)
+    def test_silent_for_the_first_four_hours(self):
+        self.assertEqual(self.feed(48), {})
+        self.assertIn("fumes", self.feed(1))
 
-        self.assertIn("gas_no2_index", enriched)
-        self.assertNotIn("gas_co_index", enriched)
-        self.assertNotIn("gas_nh3_index", enriched)
+    def test_low_readings_while_settling_do_not_raise_the_level(self):
+        self.feed(36, gas=0.8)
+        self.assertEqual(self.feed(20)["fumes_level"], "Normal")
+
+    def test_humidity_and_temperature_changes_stay_normal(self):
+        self.feed(60)
+        for change in ({"humidity": 90.0}, {"humidity": 35.0}, {"temperature": 30.0}):
+            result = self.feed(1, **change)
+            self.assertAlmostEqual(result["fumes"], 0, places=6)
+            self.assertEqual(result["fumes_level"], "Normal")
+
+    def test_levels_follow_the_rise(self):
+        self.feed(60)
+        for gas, level in ((1.05, "Normal"), (0.9, "Normal"), (1.2, "Raised"), (2.5, "High"), (1.0, "Normal")):
+            result = self.feed(1, gas=gas)
+            self.assertAlmostEqual(result["fumes"], max(0, 100 * (gas - 1)), places=6)
+            self.assertEqual(result["fumes_level"], level)
+
+    def test_fast_publishes_do_not_outweigh_the_day(self):
+        self.feed(60)
+        for _ in range(100):
+            self.tracker.update(readings(gas=2.0), self.now)
+            self.now += 10
+        self.assertAlmostEqual(self.tracker.update(readings(gas=2.0), self.now)["fumes"], 100, places=6)
+
+    def test_baseline_forgets_after_a_day(self):
+        self.feed(60)
+        self.assertAlmostEqual(self.feed(290, gas=2.0)["fumes"], 0, places=6)
+
+    def test_missing_or_impossible_readings_publish_nothing(self):
+        self.feed(60)
+        for name, value in (("gas_nh3", None), ("gas_reducing", 0.0), ("humidity", 0.0)):
+            self.assertEqual(self.tracker.update({**readings(), name: value}, self.now), {})
+        self.assertTrue(math.isfinite(self.feed(1)["fumes"]))
 
 
 if __name__ == "__main__":

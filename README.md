@@ -42,9 +42,6 @@ poetry run python -m enviroplus_homeassistant -h <mqtt-host> [options]
 | `--use-noise` | | Enable MEMS microphone (see [Noise sensor](#noise-sensor)) |
 | `--use-cpu-comp` | | Apply CPU temperature compensation to the temperature reading |
 | `--cpu-comp-factor` | `2.25` | CPU compensation factor; decrease to read lower, increase to read higher |
-| `--gas-oxidising-baseline` | | Clean-air oxidising baseline in `kOhm`; enables the relative `NO2` index |
-| `--gas-reducing-baseline` | | Clean-air reducing baseline in `kOhm`; enables the relative `CO` index |
-| `--gas-nh3-baseline` | | Clean-air `NH3` baseline in `kOhm`; enables the relative `NH3` index |
 | `--no-retain-config` | | Do not set RETAIN on discovery config messages |
 | `--retain-state` | | Set RETAIN on state messages |
 | `--delete-sensors` | | Publish empty discovery payloads to remove sensors from Home Assistant, then exit |
@@ -83,15 +80,20 @@ The Enviro+ gas sensor reports three metal-oxide resistance channels, not direct
 - `gas_reducing`: reducing channel resistance in `kOhm` that responds to `CO` and other reducing gases
 - `gas_nh3`: `NH3` channel resistance in `kOhm`
 
-These raw resistance values are the most honest default output. Lower resistance generally means more gas for the reducing and `NH3` channels, while higher resistance generally means more gas for the oxidising channel.
+Lower resistance generally means more gas on the reducing and `NH3` channels; higher means more on the oxidising channel. All three also follow humidity closely, and none identifies a single gas, so don't read them as `NO2`, `CO` or `NH3` levels.
 
-If you have captured a stable clean-air baseline for one or more gas channels, the app can also publish unitless relative indices. The formulas are chosen so that a larger value always means "more gas than baseline":
+## Fumes
 
-- `NO2 / oxidising index = Rs / R0`
-- `CO / reducing index = R0 / Rs`
-- `NH3 index = R0 / Rs`
+Two sensors turn the reducing and `NH3` channels into something readable:
 
-These derived values are trend indicators only. They are not trustworthy `ppm` measurements without per-device calibration, gas-specific response curves, and temperature/humidity compensation.
+- **Fumes** (%): how far the two channels are above their median over the last 24 hours, after removing the effect of humidity
+- **Fumes Level**: `Normal`, `Raised` (10% or more) or `High` (50% or more)
+
+They show sudden changes, such as from alcohol, cooking or cleaning products, but can't say which. The levels are provisional: they come from one board's history, without a reference instrument.
+
+After each start the two sensors stay unavailable for 4 hours while the gas sensor settles. A source that stays on becomes the new normal: after about 12 hours, or sooner on the first day.
+
+**This is not a safety device.** Use a certified alarm for carbon monoxide and gas leaks.
 
 ## Noise sensor
 
